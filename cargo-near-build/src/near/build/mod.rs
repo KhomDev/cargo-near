@@ -325,10 +325,21 @@ pub fn run(args: Opts) -> eyre::Result<CompilationArtifact> {
 
         // target file does not yet exist `!target_path.is_file()` condition is implied by
         // `is_newer_than(...)` predicate, but it's redundantly added here for readability 🙏
-        if !target_path.is_file() || is_newer_than(&prev_artifact_path, &target_path) {
+        if args.no_wasmopt
+            || !target_path.is_file()
+            || is_newer_than(&prev_artifact_path, &target_path)
+        {
             let (from_path, _maybe_tmpfile) =
                 maybe_wasm_opt_step(&prev_artifact_path, args.no_wasmopt, &rustc_version)?;
             crate::fs::copy_to_file(&from_path, &target_path)?;
+            if args.no_wasmopt {
+                let older = std::fs::metadata(&prev_artifact_path)?.modified()?
+                    - std::time::Duration::from_secs(1);
+                std::fs::File::options()
+                    .write(true)
+                    .open(&target_path)?
+                    .set_modified(older)?;
+            }
         } else {
             println!();
             pretty_print::step(
