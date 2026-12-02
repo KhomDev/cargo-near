@@ -209,3 +209,33 @@ async fn test_build_both_features_and_abi_features_for_different_targets() -> te
 
     Ok(())
 }
+
+#[test]
+#[named]
+fn test_build_no_wasmopt_then_default_runs_wasmopt() -> testresult::TestResult {
+    let no_wasmopt = build_fn_with! {
+        Opts: "--no-abi --no-wasmopt";
+        Code:
+        pub fn add(&self, a: u32, b: u32) -> u32 {
+            a + b
+        }
+    };
+
+    let default_build = cargo_near::commands::build::actions::non_reproducible_wasm::run(
+        cargo_near::commands::build::actions::non_reproducible_wasm::BuildOpts {
+            no_abi: true,
+            manifest_path: Some(
+                cargo_near_integration_tests::common_root_for_test_projects_build()
+                    .join(function_name!())
+                    .join("Cargo.toml")
+                    .into(),
+            ),
+            override_toolchain: Some(cargo_near_integration_tests::MAX_RUST_VERSION.to_string()),
+            ..Default::default()
+        },
+    )?;
+
+    assert_ne!(no_wasmopt.wasm, std::fs::read(default_build.path)?);
+
+    Ok(())
+}
