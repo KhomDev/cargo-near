@@ -323,16 +323,28 @@ pub fn run(args: Opts) -> eyre::Result<CompilationArtifact> {
         let prev_artifact_path = wasm_artifact.path;
         let target_path = output_paths.get_wasm_file().clone();
 
-        // target file does not yet exist `!target_path.is_file()` condition is implied by
-        // `is_newer_than(...)` predicate, but it's redundantly added here for readability 🙏
-        if !target_path.is_file() || is_newer_than(&prev_artifact_path, &target_path) {
+        let post_step = if args.no_wasmopt {
+            "no-wasmopt"
+        } else {
+            "wasm-opt -O"
+        };
+        let stamp = format!(
+            "{post_step} {}",
+            crate::SHA256Checksum::new(&prev_artifact_path)?.to_base58_string()
+        );
+        let stamp_path = Utf8PathBuf::from(format!("{target_path}.wasmopt"));
+
+        if !target_path.is_file()
+            || std::fs::read_to_string(&stamp_path).ok().as_deref() != Some(stamp.as_str())
+        {
             let (from_path, _maybe_tmpfile) =
                 maybe_wasm_opt_step(&prev_artifact_path, args.no_wasmopt, &rustc_version)?;
             crate::fs::copy_to_file(&from_path, &target_path)?;
+            std::fs::write(&stamp_path, &stamp)?;
         } else {
             println!();
             pretty_print::step(
-                "Skipped running wasm-opt as final target exists and is newer than wasm produced by cargo",
+                "Skipped running wasm-opt as final target was made by the same post-step from the same wasm",
             );
             println!();
         }
@@ -368,33 +380,6 @@ pub fn run(args: Opts) -> eyre::Result<CompilationArtifact> {
     messages.pretty_print();
     pretty_print::duration(start, "cargo near build");
     Ok(wasm_artifact)
-}
-
-fn is_newer_than(prev: &Utf8PathBuf, next: &Utf8PathBuf) -> bool {
-    // (1) if `next` does not yet exist, `metadata_of_prev.modified()` will be greater than
-    // `std::time::SystemTime::UNIX_EPOCH`;
-    // (2) if `m.modified()` isn't available on current platform, the predicate will always
-    // return true
-    // (3) non-monotonic nature of `std::time::SystemTime` won't be a problem:
-    // if the next_time and prev_time are too close in time so that next_time registers
-    // before prev_time, it will only affect that skipping build won't occur, but doesn't
-    // affect correctness, as the build will run next time due to prev_time > next_time
-    let prev_time = std::fs::metadata(prev)
-        .and_then(|m| m.modified())
-        .unwrap_or_else(|_| std::time::SystemTime::now());
-    let next_time = std::fs::metadata(next)
-        .and_then(|m| m.modified())
-        .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
-    let debug_msg = format!(
-        "{prev:?} = {prev_time:?}\n\
-        {next:?} = {next_time:?}"
-    );
-    println!();
-    println!(
-        "Modification timestamps of:\n{}",
-        pretty_print::indent_payload(&debug_msg)
-    );
-    prev_time > next_time
 }
 
 /// Threshold at which rustc starts emitting wasm with bulk-memory + nontrapping-float-to-int
